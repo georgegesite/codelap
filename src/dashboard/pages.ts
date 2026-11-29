@@ -1,5 +1,6 @@
 import { formatRecordedTime } from '../activity.ts';
 import type { FileChange, SessionRecap, SessionSummary } from '../activity.ts';
+import { CLI_COMMANDS } from '../cli-constants.ts';
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 const numberFormat = new Intl.NumberFormat('en-US');
@@ -64,7 +65,7 @@ export function historyPage(sessions: SessionSummary[]): string {
       </table>
     </section>` : `<section class="panel empty-state">
       <h2>No sessions yet</h2>
-      <p>Run <code>codelap start</code> in a Git repository. When you finish, run <code>codelap stop</code> to save the session here.</p>
+      <p>Run <code>codelap ${CLI_COMMANDS.start}</code> in a Git repository. When you finish, run <code>codelap ${CLI_COMMANDS.stop}</code> to save the session here.</p>
     </section>`}
   `);
 }
