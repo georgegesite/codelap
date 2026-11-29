@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -46,20 +46,14 @@ const databaseName = 'activity.sqlite';
 
 function defaultDataDirectory(): string {
   const localAppData = process.env.LOCALAPPDATA;
-  const parent = localAppData || homedir();
-  const directory = join(parent, localAppData ? 'CodeLap' : '.codelap');
-  const legacy = join(parent, localAppData ? 'CodingActivity' : '.coding-activity');
-  if (!existsSync(join(directory, databaseName)) && existsSync(join(legacy, databaseName))) {
-    return legacy;
-  }
-  return directory;
+  return localAppData ? join(localAppData, 'CodeLap') : join(homedir(), '.codelap');
 }
 
 export class ActivityStore {
   readonly snapshotExclusions: ReadonlySet<string>;
   private readonly db: DatabaseSync;
 
-  constructor(dataDirectory = process.env.CODELAP_DATA_DIR || process.env.CODING_ACTIVITY_DATA_DIR) {
+  constructor(dataDirectory = process.env.CODELAP_DATA_DIR) {
     const directory = resolve(dataDirectory || defaultDataDirectory());
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const database = join(realpathSync.native(directory), databaseName);
