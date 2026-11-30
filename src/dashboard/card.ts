@@ -29,7 +29,7 @@ function wrap(context: SKRSContext2D, text: string, maxWidth: number): string[] 
 }
 
 function repositoryName(context: SKRSContext2D, name: string): void {
-  context.fillStyle = '#f2f4ee';
+  context.fillStyle = '#f1f5ff';
   for (let fontSize = 90; fontSize >= 18; fontSize -= 2) {
     context.font = `700 ${fontSize}px "Segoe UI", sans-serif`;
     const lines = wrap(context, name, 856);
@@ -44,7 +44,7 @@ function repositoryName(context: SKRSContext2D, name: string): void {
 
 function label(context: SKRSContext2D, text: string, x: number, y: number): void {
   context.font = '600 31px "Segoe UI", sans-serif';
-  context.fillStyle = '#b3bfad';
+  context.fillStyle = '#aab7cd';
   context.fillText(text, x, y);
 }
 
@@ -52,15 +52,15 @@ export async function renderStatsPng(session: SessionSummary): Promise<Buffer> {
   const canvas = createCanvas(1080, 1080);
   const context = canvas.getContext('2d');
   context.textBaseline = 'top';
-  context.fillStyle = '#111412';
+  context.fillStyle = '#0e1420';
   context.fillRect(0, 0, 1080, 1080);
 
   context.beginPath();
   context.roundRect(56, 56, 968, 968, 34);
-  context.fillStyle = '#191e19';
+  context.fillStyle = '#161d2b';
   context.fill();
   context.lineWidth = 2;
-  context.strokeStyle = '#40503b';
+  context.strokeStyle = '#303b50';
   context.stroke();
 
   label(context, 'Repository', 112, 109);
@@ -68,21 +68,21 @@ export async function renderStatsPng(session: SessionSummary): Promise<Buffer> {
 
   context.beginPath();
   context.roundRect(88, 455, 904, 258, 24);
-  context.fillStyle = '#263321';
+  context.fillStyle = '#222b47';
   context.fill();
   label(context, 'Total time', 112, 492);
-  context.fillStyle = '#c6ef87';
+  context.fillStyle = '#adb8ff';
   context.font = '700 114px "Cascadia Mono", Consolas, monospace';
   context.fillText(formatRecordedTime(session.startedAt, session.stoppedAt), 112, 554, 856);
 
-  context.fillStyle = '#40503b';
+  context.fillStyle = '#303b50';
   context.fillRect(540, 765, 2, 175);
   label(context, 'Lines added', 112, 770);
   label(context, 'Lines removed', 578, 770);
   context.font = '700 78px "Cascadia Mono", Consolas, monospace';
-  context.fillStyle = '#c6ef87';
+  context.fillStyle = '#79d9ec';
   context.fillText(`+${numberFormat.format(session.linesAdded)}`, 112, 839, 390);
-  context.fillStyle = '#ffa49b';
+  context.fillStyle = '#ff9da9';
   context.fillText(`−${numberFormat.format(session.linesRemoved)}`, 578, 839, 390);
 
   return canvas.encode('png');
