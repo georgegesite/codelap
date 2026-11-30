@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 
 import { createCanvas, loadImage } from '@napi-rs/canvas';
+import type { SKRSContext2D } from '@napi-rs/canvas';
 
 import { cli, fixture } from './fixture.ts';
 
@@ -42,6 +43,25 @@ function recapAddress(history: string, dashboard: string): URL {
   return new URL(path, dashboard);
 }
 
+const lineTotalBands = [[263, 371, 'green'], [437, 538, 'red']] as const;
+
+function assertForeground(
+  context: SKRSContext2D, top: number, bottom: number, foreground: 'green' | 'red' | 'white',
+): void {
+  const pixels = context.getImageData(0, top, context.canvas.width, bottom - top).data;
+  let visiblePixels = 0;
+  for (let index = 0; index < pixels.length; index += 4) {
+    if (pixels[index + 3] !== 255) continue;
+    const red = pixels[index];
+    const green = pixels[index + 1];
+    const blue = pixels[index + 2];
+    if (foreground === 'green' && green > red + 40 && green > blue + 40) visiblePixels++;
+    if (foreground === 'red' && red > green + 40 && red > blue + 40) visiblePixels++;
+    if (foreground === 'white' && red > 220 && green > 220 && blue > 220) visiblePixels++;
+  }
+  assert.ok(visiblePixels > 100, `Expected ${foreground} lettering between ${top} and ${bottom}`);
+}
+
 test('the dashboard lists saved sessions and shows each changed file in its recap', async (t) => {
   const workspace = fixture(t, 'checkout & payments');
   workspace.run('start');
@@ -74,6 +94,17 @@ test('a pure rename and a binary addition appear in the recap without changing t
     assert.match(html, /original\.txt .*renamed to.*renamed\.txt/);
     assert.match(html, /image\.bin/);
     assert.match(html, /aria-label="Unavailable"/);
+
+    const download = html.match(/href="([^"]+\.png\?download=1)"/)?.[1];
+    assert.ok(download);
+    const response = await fetch(new URL(download, address));
+    assert.equal(response.status, 200);
+    const image = await loadImage(Buffer.from(await response.arrayBuffer()));
+    const context = createCanvas(image.width, image.height).getContext('2d');
+    context.drawImage(image, 0, 0);
+    for (const [top, bottom, foreground] of lineTotalBands) {
+      assertForeground(context, top, bottom, foreground);
+    }
   });
 });
 
@@ -157,22 +188,11 @@ test('a saved recap previews and downloads the same transparent portrait PNG', a
         `Expected transparency in the margins and gaps at (${x}, ${y})`);
     }
     for (const [top, bottom, foreground] of [
-      [32, 196, 'white'], [216, 263, 'white'], [263, 371, 'green'],
-      [391, 437, 'white'], [437, 538, 'red'],
+      [32, 196, 'white'], [216, 263, 'white'], [391, 437, 'white'],
       [558, 610, 'white'], [610, 715, 'white'], [755, 928, 'white'],
+      ...lineTotalBands,
     ] as const) {
-      const pixels = context.getImageData(0, top, 540, bottom - top).data;
-      let visiblePixels = 0;
-      for (let index = 0; index < pixels.length; index += 4) {
-        if (pixels[index + 3] !== 255) continue;
-        const red = pixels[index];
-        const green = pixels[index + 1];
-        const blue = pixels[index + 2];
-        if (foreground === 'green' && green > red + 40 && green > blue + 40) visiblePixels++;
-        if (foreground === 'red' && red > green + 40 && red > blue + 40) visiblePixels++;
-        if (foreground === 'white' && red > 220 && green > 220 && blue > 220) visiblePixels++;
-      }
-      assert.ok(visiblePixels > 100, `Expected ${foreground} lettering between ${top} and ${bottom}`);
+      assertForeground(context, top, bottom, foreground);
     }
 
     const attachment = await fetch(new URL(download, address));
