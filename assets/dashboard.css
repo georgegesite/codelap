@@ -85,7 +85,17 @@ code { color: var(--accent); font: 0.89em var(--mono); }
 .recap-content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(240px, 320px); align-items: start; gap: 18px; }
 .card-panel { padding: 0 17px 17px; }
 .card-panel h2 { padding-inline: 0; }
-.card-preview { display: block; width: 100%; height: auto; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 9px; }
+.card-preview {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-bottom: 14px;
+  border-radius: 9px;
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+  background: conic-gradient(var(--surface-raised) 25%, var(--surface) 0 50%, var(--surface-raised) 0 75%, var(--surface) 0)
+    left top / 20px 20px;
+}
 .panel h2 { padding: 18px 19px; }
 .empty-state h2 { padding: 0; }
 .panel-message { padding: 0 19px 21px; color: var(--muted); }

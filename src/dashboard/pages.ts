@@ -1,6 +1,7 @@
 import { formatRecordedTime } from '../activity.ts';
 import type { FileChange, SessionRecap, SessionSummary } from '../activity.ts';
 import { CLI_COMMANDS } from '../cli-constants.ts';
+import { statsPngHeight, statsPngWidth } from './card.ts';
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 const numberFormat = new Intl.NumberFormat('en-US');
@@ -106,7 +107,7 @@ export function recapPage(session: SessionRecap, deleteToken: string): string {
       </section>
       <section class="panel card-panel" aria-labelledby="card-heading">
         <h2 id="card-heading">Stats PNG</h2>
-        <img class="card-preview" src="${card}" alt="Stats card for ${htmlText(session.repositoryName)}" width="1080" height="1080">
+        <img class="card-preview" src="${card}" alt="Stats PNG for ${htmlText(session.repositoryName)}" width="${statsPngWidth}" height="${statsPngHeight}">
         <a class="button download" href="${card}?download=1"><span aria-hidden="true">↓</span> Download PNG</a>
       </section>
     </div>

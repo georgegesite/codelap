@@ -25,12 +25,14 @@ Record the number of changed files and the total lines added and removed. Keep e
 
 The history opens to the most recent sessions. Each row shows the local repository folder name, start date and time, recorded time, files changed, and lines added and removed. Opening a row shows the recap and its per-file breakdown. A developer can delete a mistaken session from its recap.
 
-The recap provides a PNG preview and download. The card contains four fields, using the same saved values as the recap.
+The recap provides a PNG preview and download. The overlay shows the same saved values as the recap in this order.
 
 - Repository name
-- Total time
 - Lines added
 - Lines removed
+- Total time
+
+The CodeLap wordmark appears under the totals.
 
 Use the local root folder name as the repository name. A clone in `checkout-sandbox` appears as `checkout-sandbox` in both the history and the PNG.
 
@@ -45,7 +47,7 @@ The dashboard reads the same local activity history used by the terminal. Export
 - Allow one open session per repository. Commands always act on the repository they resolve from the current directory.
 - Save sessions with zero changes so reading and debugging can still have an activity record.
 - Count changed binary files in the file total and show an unavailable value for their line counts. Count an identifiable pure rename as one changed file with zero lines added or removed.
-- Use a square 1,080 × 1,080 PNG. Label each number and give the repository name space to wrap.
+- Use a transparent 540 × 960 PNG. Label each number and give the repository name space to wrap.
 
 ## Build order
 

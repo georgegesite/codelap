@@ -4,17 +4,29 @@ import type { SKRSContext2D } from '@napi-rs/canvas';
 import { formatRecordedTime } from '../activity.ts';
 import type { SessionSummary } from '../activity.ts';
 
+export const statsPngWidth = 540;
+export const statsPngHeight = 960;
+
+const centerX = statsPngWidth / 2;
+const maxTextWidth = 444;
+const ink = '#f8faff';
+const mono = 'Consolas, "Liberation Mono", monospace';
+const sans = '"Segoe UI", "DejaVu Sans", sans-serif';
 const numberFormat = new Intl.NumberFormat('en-US');
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-function wrap(context: SKRSContext2D, text: string, maxWidth: number): string[] {
+function textWidth(metrics: TextMetrics): number {
+  return Math.max(metrics.width, 2 * metrics.actualBoundingBoxLeft, 2 * metrics.actualBoundingBoxRight);
+}
+
+function wrap(context: SKRSContext2D, text: string): string[] {
   const lines: string[] = [];
   let line = '';
   for (const { segment } of graphemes.segment(text)) {
-    if (line && context.measureText(line + segment).width > maxWidth) {
+    if (line && textWidth(context.measureText(line + segment)) > maxTextWidth) {
       const boundary = Math.max(line.lastIndexOf('-'), line.lastIndexOf('_'), line.lastIndexOf('.'), line.lastIndexOf(' ')) + 1;
       const remainder = line.slice(boundary);
-      if (boundary && context.measureText(remainder + segment).width <= maxWidth) {
+      if (boundary && textWidth(context.measureText(remainder + segment)) <= maxTextWidth) {
         lines.push(line.slice(0, boundary));
         line = remainder;
       } else {
@@ -28,62 +40,89 @@ function wrap(context: SKRSContext2D, text: string, maxWidth: number): string[] 
   return lines;
 }
 
+function outlinedText(
+  context: SKRSContext2D, text: string, x: number, baseline: number, color: string, strokeWidth: number,
+): void {
+  context.lineWidth = strokeWidth;
+  context.strokeText(text, x, baseline);
+  context.fillStyle = color;
+  context.fillText(text, x, baseline);
+}
+
+function centeredBaseline(metrics: TextMetrics, centerY: number): number {
+  return centerY + (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2;
+}
+
 function repositoryName(context: SKRSContext2D, name: string): void {
-  context.fillStyle = '#f1f5ff';
-  for (let fontSize = 90; fontSize >= 18; fontSize -= 2) {
-    context.font = `700 ${fontSize}px "Segoe UI", sans-serif`;
-    const lines = wrap(context, name, 856);
-    const lineHeight = Math.ceil(fontSize * 1.12);
-    if (lines.length * lineHeight <= 268) {
-      lines.forEach((line, index) => context.fillText(line, 112, 166 + index * lineHeight, 856));
+  for (let fontSize = 46; fontSize >= 1; fontSize--) {
+    context.font = `700 ${fontSize}px ${mono}`;
+    const lines = wrap(context, name);
+    const metrics = lines.map((line) => context.measureText(line));
+    const lineHeight = Math.ceil(Math.max(
+      fontSize * 1.22,
+      ...metrics.map((line) => line.actualBoundingBoxAscent + line.actualBoundingBoxDescent + 4),
+    ));
+    if (lines.length * lineHeight <= 144 && metrics.every((line) => textWidth(line) <= maxTextWidth)) {
+      const firstLineCenter = 122 - (lines.length - 1) * lineHeight / 2;
+      lines.forEach((line, index) => {
+        const baseline = centeredBaseline(metrics[index], firstLineCenter + index * lineHeight);
+        outlinedText(context, line, centerX, baseline, ink, Math.min(3.5, fontSize / 7));
+      });
       return;
     }
   }
-  context.fillText(name, 112, 166, 856);
 }
 
-function label(context: SKRSContext2D, text: string, x: number, y: number): void {
-  context.font = '600 31px "Segoe UI", sans-serif';
-  context.fillStyle = '#aab7cd';
-  context.fillText(text, x, y);
+function metric(
+  context: SKRSContext2D, label: string, value: string, labelBaseline: number, valueCenter: number,
+  color: string, maxFontSize: number,
+): void {
+  context.font = `700 24px ${sans}`;
+  context.letterSpacing = '1px';
+  outlinedText(context, label, centerX, labelBaseline, ink, 2.5);
+  context.letterSpacing = '0px';
+
+  for (let fontSize = maxFontSize; fontSize >= 1; fontSize--) {
+    context.font = `700 ${fontSize}px ${sans}`;
+    const metrics = context.measureText(value);
+    if (textWidth(metrics) <= maxTextWidth) {
+      const baseline = centeredBaseline(metrics, valueCenter);
+      outlinedText(context, value, centerX, baseline, color, 4);
+      return;
+    }
+  }
+}
+
+function wordmark(context: SKRSContext2D): void {
+  const name = 'CodeLap';
+  const mark = '›_';
+  const markFont = `700 37px ${mono}`;
+  const nameFont = `700 47px ${sans}`;
+  const gap = 10;
+  context.textAlign = 'left';
+  context.font = nameFont;
+  const nameWidth = context.measureText(name).width;
+  context.font = markFont;
+  const markWidth = context.measureText(mark).width;
+  const left = (statsPngWidth - markWidth - gap - nameWidth) / 2;
+  outlinedText(context, mark, left, 853, '#adb8ff', 3);
+  context.font = nameFont;
+  outlinedText(context, name, left + markWidth + gap, 853, ink, 3.5);
 }
 
 export async function renderStatsPng(session: SessionSummary): Promise<Buffer> {
-  const canvas = createCanvas(1080, 1080);
+  const canvas = createCanvas(statsPngWidth, statsPngHeight);
   const context = canvas.getContext('2d');
-  context.textBaseline = 'top';
-  context.fillStyle = '#0e1420';
-  context.fillRect(0, 0, 1080, 1080);
+  context.textAlign = 'center';
+  context.strokeStyle = '#171d2d';
+  context.lineJoin = 'round';
 
-  context.beginPath();
-  context.roundRect(56, 56, 968, 968, 34);
-  context.fillStyle = '#161d2b';
-  context.fill();
-  context.lineWidth = 2;
-  context.strokeStyle = '#303b50';
-  context.stroke();
-
-  label(context, 'Repository', 112, 109);
   repositoryName(context, session.repositoryName);
-
-  context.beginPath();
-  context.roundRect(88, 455, 904, 258, 24);
-  context.fillStyle = '#222b47';
-  context.fill();
-  label(context, 'Total time', 112, 492);
-  context.fillStyle = '#adb8ff';
-  context.font = '700 114px "Cascadia Mono", Consolas, monospace';
-  context.fillText(formatRecordedTime(session.startedAt, session.stoppedAt), 112, 554, 856);
-
-  context.fillStyle = '#303b50';
-  context.fillRect(540, 765, 2, 175);
-  label(context, 'Lines added', 112, 770);
-  label(context, 'Lines removed', 578, 770);
-  context.font = '700 78px "Cascadia Mono", Consolas, monospace';
-  context.fillStyle = '#79d9ec';
-  context.fillText(`+${numberFormat.format(session.linesAdded)}`, 112, 839, 390);
-  context.fillStyle = '#ff9da9';
-  context.fillText(`−${numberFormat.format(session.linesRemoved)}`, 578, 839, 390);
+  metric(context, 'LINES ADDED', `+${numberFormat.format(session.linesAdded)}`, 250, 307, '#59e390', 88);
+  metric(context, 'LINES REMOVED', `−${numberFormat.format(session.linesRemoved)}`, 424, 476, '#ff6478', 88);
+  const duration = formatRecordedTime(session.startedAt, session.stoppedAt);
+  metric(context, 'TOTAL TIME', duration, 598, 646, ink, 71);
+  wordmark(context);
 
   return canvas.encode('png');
 }

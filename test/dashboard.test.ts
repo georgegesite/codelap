@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { renameSync, writeFileSync } from 'node:fs';
+import { renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 
 import { cli, fixture } from './fixture.ts';
 
@@ -115,29 +117,69 @@ test('a developer can delete a mistaken recording from its recap', async (t) => 
   });
 });
 
-test('a saved recap previews and downloads the same square PNG', async (t) => {
-  const label = 'payments-api-with-a-long-repository-name-for-a-shared-session-card';
-  const workspace = fixture(t, label);
+test('a saved recap previews and downloads the same transparent portrait PNG', async (t) => {
+  const repositoryName = 'payments-api-with-a-long-repository-name-for-a-shared-session-card';
+  const workspace = fixture(t, repositoryName);
+  writeFileSync(join(workspace.repo, 'old.txt'), 'old line\n'.repeat(9367));
   workspace.run('start');
-  writeFileSync(join(workspace.repo, 'tax.txt'), 'line one\nline two\n');
+  unlinkSync(join(workspace.repo, 'old.txt'));
+  writeFileSync(join(workspace.repo, 'tax.txt'), 'new line\n'.repeat(12845));
   workspace.run('stop');
 
   await withDashboard(workspace, async (address) => {
     const history = await (await fetch(address)).text();
     const html = await (await fetch(recapAddress(history, address))).text();
-    const preview = html.match(/src="([^"]+\.png)"/)?.[1];
+    assert.match(html, /\+12,845</);
+    assert.match(html, /−9,367</);
+    const preview = html.match(/src="([^"]+\.png)"[^>]* width="540" height="960"/)?.[1];
     const download = html.match(/href="([^"]+\.png\?download=1)"/)?.[1];
-    assert.ok(preview && download);
+    assert.ok(preview, 'Expected portrait dimensions on the recap preview');
+    assert.ok(download);
 
     const response = await fetch(new URL(preview, address));
+    assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'image/png');
+    assert.equal(response.headers.get('content-disposition'), null);
     const png = Buffer.from(await response.arrayBuffer());
     assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
-    assert.equal(png.readUInt32BE(16), 1080);
-    assert.equal(png.readUInt32BE(20), 1080);
+    const image = await loadImage(png);
+    assert.equal(image.width, 540);
+    assert.equal(image.height, 960);
+    const canvas = createCanvas(image.width, image.height);
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    for (const [x, y, width, height] of [
+      [0, 0, 540, 32], [0, 928, 540, 32], [0, 0, 32, 960], [508, 0, 32, 960],
+      [0, 196, 540, 20], [0, 371, 540, 20], [0, 538, 540, 20], [0, 715, 540, 40],
+    ]) {
+      const pixels = context.getImageData(x, y, width, height).data;
+      assert.ok(pixels.every((value, index) => index % 4 !== 3 || value === 0),
+        `Expected transparency in the margins and gaps at (${x}, ${y})`);
+    }
+    for (const [top, bottom, foreground] of [
+      [32, 196, 'white'], [216, 263, 'white'], [263, 371, 'green'],
+      [391, 437, 'white'], [437, 538, 'red'],
+      [558, 610, 'white'], [610, 715, 'white'], [755, 928, 'white'],
+    ] as const) {
+      const pixels = context.getImageData(0, top, 540, bottom - top).data;
+      let visiblePixels = 0;
+      for (let index = 0; index < pixels.length; index += 4) {
+        if (pixels[index + 3] !== 255) continue;
+        const red = pixels[index];
+        const green = pixels[index + 1];
+        const blue = pixels[index + 2];
+        if (foreground === 'green' && green > red + 40 && green > blue + 40) visiblePixels++;
+        if (foreground === 'red' && red > green + 40 && red > blue + 40) visiblePixels++;
+        if (foreground === 'white' && red > 220 && green > 220 && blue > 220) visiblePixels++;
+      }
+      assert.ok(visiblePixels > 100, `Expected ${foreground} lettering between ${top} and ${bottom}`);
+    }
 
     const attachment = await fetch(new URL(download, address));
-    assert.match(attachment.headers.get('content-disposition') ?? '', /^attachment;.*\.png"$/);
+    assert.equal(attachment.status, 200);
+    assert.equal(attachment.headers.get('content-type'), 'image/png');
+    assert.match(attachment.headers.get('content-disposition') ?? '',
+      /^attachment; filename="activity-payments-api-with-a-long-repository-name-for-a-shared-sessio-[a-f0-9]{8}\.png"$/);
     assert.deepEqual(Buffer.from(await attachment.arrayBuffer()), png);
   });
 });
