@@ -14,7 +14,7 @@ export function fixture(test: TestContext, name = 'checkout-api') {
   const repo = join(temporary, name);
   const data = join(temporary, 'activity-data');
   mkdirSync(repo);
-  const env = { ...process.env, CODELAP_DATA_DIR: data };
+  const env: NodeJS.ProcessEnv = { ...process.env, CODELAP_DATA_DIR: data };
 
   const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' });
   git('init', '--quiet', '-b', 'main');

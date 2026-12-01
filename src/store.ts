@@ -28,6 +28,7 @@ const schema = `
   CREATE TABLE IF NOT EXISTS session_recaps (
     id TEXT PRIMARY KEY,
     repository_name TEXT NOT NULL,
+    repository_root TEXT,
     started_at INTEGER NOT NULL,
     stopped_at INTEGER NOT NULL,
     files_changed INTEGER NOT NULL,
@@ -38,7 +39,8 @@ const schema = `
 `;
 
 const summaryColumns = `
-  id, repository_name AS repositoryName, started_at AS startedAt, stopped_at AS stoppedAt,
+  id, repository_name AS repositoryName, repository_root AS repositoryRoot,
+  started_at AS startedAt, stopped_at AS stoppedAt,
   files_changed AS filesChanged, lines_added AS linesAdded, lines_removed AS linesRemoved
 `;
 
@@ -61,6 +63,12 @@ export class ActivityStore {
     this.db = new DatabaseSync(database, { timeout: 5000 });
     try {
       this.db.exec(schema);
+      const checkoutColumn = this.db.prepare("SELECT 1 FROM pragma_table_info('session_recaps') WHERE name = 'repository_root'");
+      if (!checkoutColumn.get()) {
+        this.transaction(() => {
+          if (!checkoutColumn.get()) this.db.exec('ALTER TABLE session_recaps ADD COLUMN repository_root TEXT');
+        });
+      }
     } catch (error) {
       this.db.close();
       throw error;
@@ -120,9 +128,9 @@ export class ActivityStore {
 
       this.db.prepare(`
         INSERT INTO session_recaps (
-          id, repository_name, started_at, stopped_at, files_changed, lines_added, lines_removed, files
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      `).run(recap.id, recap.repositoryName, recap.startedAt, recap.stoppedAt,
+          id, repository_name, repository_root, started_at, stopped_at, files_changed, lines_added, lines_removed, files
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(recap.id, recap.repositoryName, repositoryRoot, recap.startedAt, recap.stoppedAt,
         recap.filesChanged, recap.linesAdded, recap.linesRemoved, JSON.stringify(recap.files));
       this.db.prepare('DELETE FROM open_sessions WHERE repository_root = ?').run(repositoryRoot);
       return true;
