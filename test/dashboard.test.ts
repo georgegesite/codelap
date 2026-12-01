@@ -86,8 +86,7 @@ test('a session recap shows when recording started and ended and what the change
   const startedAt = '2026-06-15T08:15:00.000Z';
   const endedAt = '2026-06-15T08:45:00.000Z';
   const setClock = (timestamp: string) => {
-    const script = encodeURIComponent(`Date.now = () => Date.parse('${timestamp}');`);
-    Object.assign(workspace.env, { NODE_OPTIONS: `--import=data:text/javascript,${script}` });
+    workspace.env.NODE_OPTIONS = '--import=' + clockImport(timestamp);
   };
 
   setClock(startedAt);
@@ -292,9 +291,12 @@ test('Activity History applies repository and inclusive local start date filters
   });
 });
 
+function clockImport(timestamp: string): string {
+  return 'data:text/javascript,' + encodeURIComponent('Date.now = () => Date.parse(' + JSON.stringify(timestamp) + ');');
+}
+
 function runAt(workspace: ReturnType<typeof fixture>, command: 'start' | 'stop', timestamp: string): string {
-  const clock = 'data:text/javascript,' + encodeURIComponent('Date.now = () => Date.parse(' + JSON.stringify(timestamp) + ');');
-  return execFileSync(process.execPath, ['--import', clock, cli, command], {
+  return execFileSync(process.execPath, ['--import', clockImport(timestamp), cli, command], {
     cwd: workspace.repo, env: workspace.env, encoding: 'utf8',
   }).trim();
 }
@@ -306,7 +308,10 @@ function historyStartTimes(html: string): string[] {
 test('legacy recaps stay browsable and distinct from same-named checkouts after an upgrade', async (t) => {
   const workspace = fixture(t, 'checkout');
   const second = fixture(t, 'checkout');
+  workspace.env.TZ = 'UTC';
+  second.env.TZ = workspace.env.TZ;
   second.env.CODELAP_DATA_DIR = workspace.data;
+  workspace.env.NODE_OPTIONS = '--import=' + clockImport('2026-03-11T12:00:00Z');
   const legacyId = 'a1234567-abcd-1234-dead-123456789abc';
   mkdirSync(workspace.data);
   {
@@ -333,9 +338,9 @@ test('legacy recaps stay browsable and distinct from same-named checkouts after 
     assert.match(await legacyBefore.text(), /<h1>checkout<\/h1>/);
 
     runAt(workspace, 'start', '2026-03-07T16:00:00Z');
-    runAt(workspace, 'stop', '2026-03-07T16:01:00Z');
+    runAt(workspace, 'stop', '2026-03-07T16:21:00Z');
     runAt(second, 'start', '2026-03-08T16:00:00Z');
-    runAt(second, 'stop', '2026-03-08T16:01:00Z');
+    runAt(second, 'stop', '2026-03-08T16:09:00Z');
 
     const history = await (await fetch(address)).text();
     assert.deepEqual(historyStartTimes(history), [
@@ -357,5 +362,102 @@ test('legacy recaps stay browsable and distinct from same-named checkouts after 
       assert.deepEqual(historyStartTimes(filtered), [startTime]);
     }
     assert.equal((await fetch(legacyUrl)).status, 200);
+
+    const currentWeek = await (await fetch(historyLink(history, 'Weekly review', address))).text();
+    const weekUrl = historyLink(currentWeek, 'Previous week', address);
+    const week = await (await fetch(weekUrl)).text();
+    assert.match(week, /<dt>Recorded time<\/dt><dd>31m 0s<\/dd>/);
+    assert.match(week, /<dt>Sessions<\/dt><dd>3<\/dd>/);
+    assert.deepEqual(historyStartTimes(week), historyStartTimes(history));
+    const breakdown = weeklyBreakdown(week);
+    assert.deepEqual(breakdown.sort(), [
+      ['checkout', realpathSync.native(workspace.repo), '21m 0s', '1'],
+      ['checkout', realpathSync.native(second.repo), '9m 0s', '1'],
+      ['checkout', 'Checkout unknown', '1m 0s', '1'],
+    ].sort());
+
+    const checkout = options.find(([, , context]) => context === realpathSync.native(second.repo))?.[1];
+    assert.ok(checkout);
+    const filterAction = week.match(/<form[^>]+method="get" action="([^"]+)"/)?.[1];
+    const weekValue = week.match(/name="week" value="([^"]+)"/)?.[1];
+    assert.ok(filterAction && weekValue);
+    const filteredUrl = new URL(filterAction, address);
+    filteredUrl.search = new URLSearchParams({ repository: checkout, week: weekValue }).toString();
+    const filtered = await (await fetch(filteredUrl)).text();
+    assert.deepEqual(historyStartTimes(filtered), ['2026-03-08T16:00:00.000Z']);
+    assert.match(filtered, /<dt>Recorded time<\/dt><dd>9m 0s<\/dd>/);
+    assert.match(filtered, /<dt>Sessions<\/dt><dd>1<\/dd>/);
+    assert.deepEqual(weeklyBreakdown(filtered), [['checkout', realpathSync.native(second.repo), '9m 0s', '1']]);
+    assert.ok(filtered.includes('value="' + checkout + '" selected'));
+
+    const recapHref = filtered.match(/href="(\/sessions\/[^"]+)"/)?.[1]?.replaceAll('&amp;', '&');
+    assert.ok(recapHref);
+    const recap = await (await fetch(new URL(recapHref, address))).text();
+    const backHref = recap.match(/class="back-link" href="([^"]+)"/)?.[1]?.replaceAll('&amp;', '&');
+    assert.ok(backHref);
+    assert.equal(new URL(backHref, address).href, filteredUrl.href);
+    assert.equal(await (await fetch(new URL(backHref, address))).text(), filtered);
+
+    const earlier = await (await fetch(historyLink(filtered, 'Previous week', address))).text();
+    assert.ok(earlier.includes('value="' + checkout + '" selected'));
+    assert.match(earlier, /No sessions for this repository this week/);
+    assert.equal(historyLink(earlier, 'Next week', address).href, filteredUrl.href);
+    assert.equal(historyLink(filtered, 'Clear filters', address).href, weekUrl.href);
+  });
+});
+
+function weeklyBreakdown(html: string): string[][] {
+  const table = html.match(/<table[^>]+aria-label="Weekly breakdown by repository"[^>]*>([\s\S]*?)<\/table>/)?.[1];
+  assert.ok(table, 'Expected a weekly repository breakdown');
+  return [...table.matchAll(/<th scope="row">([^<]+)\s*(?:<span class="repo-context">([^<]*)<\/span>)?\s*<\/th>\s*<td[^>]*>([^<]+)<\/td>\s*<td[^>]*>([^<]+)<\/td>/g)]
+    .map(([, name, context, time, count]) => [name.trim(), context ?? '', time, count]);
+}
+
+function historyLink(html: string, label: string, address: string): URL {
+  const href = html.match(new RegExp('<a[^>]+href="([^"]+)"[^>]*>' + label + '</a>'))?.[1];
+  assert.ok(href, 'Expected a link labeled ' + label);
+  return new URL(href.replaceAll('&amp;', '&'), address);
+}
+
+test('weekly Activity History totals the listed sessions by their local start week and keeps empty weeks browsable', async (t) => {
+  const workspace = fixture(t, 'checkout-api');
+  const second = fixture(t, 'docs');
+  workspace.env.TZ = 'America/New_York';
+  second.env.TZ = workspace.env.TZ;
+  second.env.CODELAP_DATA_DIR = workspace.data;
+  workspace.env.NODE_OPTIONS = '--import=' + clockImport('2026-03-09T03:59:59Z');
+
+  runAt(workspace, 'start', '2026-03-02T05:00:00Z');
+  writeFileSync(join(workspace.repo, 'new.txt'), 'saved change\n');
+  runAt(workspace, 'stop', '2026-03-02T05:25:00Z');
+  runAt(workspace, 'start', '2026-03-09T03:55:00Z');
+  assert.match(runAt(workspace, 'stop', '2026-03-09T04:25:00Z'), /0 files changed/);
+  runAt(second, 'start', '2026-03-09T04:00:00Z');
+  runAt(second, 'stop', '2026-03-09T04:10:00Z');
+
+  await withDashboard(workspace, async (address) => {
+    const history = await (await fetch(address)).text();
+    const weekUrl = historyLink(history, 'Weekly review', address);
+    const week = await (await fetch(weekUrl)).text();
+    assert.match(week, /2026-03-02 to 2026-03-08/);
+    assert.match(week, /<dt>Recorded time<\/dt><dd>55m 0s<\/dd>/);
+    assert.match(week, /<dt>Sessions<\/dt><dd>2<\/dd>/);
+    assert.match(week, /full recorded time.*local start date/i);
+    assert.deepEqual(historyStartTimes(week), ['2026-03-09T03:55:00.000Z', '2026-03-02T05:00:00.000Z']);
+    assert.deepEqual(weeklyBreakdown(week), [['checkout-api', '', '55m 0s', '2']]);
+
+    const previous = await (await fetch(historyLink(week, 'Previous week', address))).text();
+    assert.match(previous, /2026-02-23 to 2026-03-01/);
+    assert.match(previous, /<dt>Recorded time<\/dt><dd>0s<\/dd>/);
+    assert.match(previous, /<dt>Sessions<\/dt><dd>0<\/dd>/);
+    assert.match(previous, /No sessions this week/);
+    assert.deepEqual(historyStartTimes(previous), []);
+    assert.equal(historyLink(previous, 'Next week', address).href, weekUrl.href);
+
+    const next = await (await fetch(historyLink(week, 'Next week', address))).text();
+    assert.match(next, /2026-03-09 to 2026-03-15/);
+    assert.match(next, /<dt>Recorded time<\/dt><dd>10m 0s<\/dd>/);
+    assert.match(next, /<dt>Sessions<\/dt><dd>1<\/dd>/);
+    assert.deepEqual(historyStartTimes(next), ['2026-03-09T04:00:00.000Z']);
   });
 });

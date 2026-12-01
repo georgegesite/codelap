@@ -8,6 +8,15 @@ export type HistoryFilters = {
   to?: string;
 };
 
+export type HistoryView = HistoryFilters & { week?: string };
+
+export type HistoryWeek = {
+  from: string;
+  to: string;
+  previous?: string;
+  next?: string;
+};
+
 export type HistoryRepository = {
   id: string;
   name: string;
@@ -33,20 +42,26 @@ function readDate(value: string | null): string | undefined {
   return undefined;
 }
 
-export function readHistoryFilters(params: URLSearchParams): HistoryFilters {
+export function readHistoryView(params: URLSearchParams): HistoryView {
   const repository = params.get('repository');
+  const weekDate = readDate(params.get('week'));
+  const week = weekDate && weekOf(weekDate);
+  const weekStart = week && readDate(week.to) ? readDate(week.from) : undefined;
   return {
     repository: repository && /^[a-f0-9]{64}$/.test(repository) ? repository : undefined,
-    from: readDate(params.get('from')),
-    to: readDate(params.get('to')),
+    ...(weekStart ? { week: weekStart } : {
+      from: readDate(params.get('from')),
+      to: readDate(params.get('to')),
+    }),
   };
 }
 
-export function historyQuery({ repository, from, to }: HistoryFilters): string {
+export function historyQuery({ repository, from, to, week }: HistoryView): string {
   const params = new URLSearchParams();
   if (repository) params.set('repository', repository);
   if (from) params.set('from', from);
   if (to) params.set('to', to);
+  if (week) params.set('week', week);
   return params.size ? '?' + params : '';
 }
 
@@ -54,6 +69,24 @@ export function localDate(timestamp: number): string {
   const date = new Date(timestamp);
   return [String(date.getFullYear()).padStart(4, '0'), String(date.getMonth() + 1).padStart(2, '0'),
     String(date.getDate()).padStart(2, '0')].join('-');
+}
+
+function offsetDate(date: Date, days: number): string {
+  const result = new Date(date);
+  result.setUTCDate(result.getUTCDate() + days);
+  return result.toISOString().split('T')[0];
+}
+
+export function weekOf(localDay: string): HistoryWeek {
+  // Work with calendar dates at UTC midnight so daylight saving does not shift the week.
+  const date = new Date(localDay);
+  date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
+  return {
+    from: offsetDate(date, 0),
+    to: offsetDate(date, 6),
+    previous: readDate(offsetDate(date, -7)),
+    next: readDate(offsetDate(date, 13)) ? offsetDate(date, 7) : undefined,
+  };
 }
 
 export function selectHistory(sessions: SessionSummary[], filters: HistoryFilters): HistorySelection {
@@ -90,4 +123,30 @@ export function selectHistory(sessions: SessionSummary[], filters: HistoryFilter
     }),
     hasSessions: sessions.length > 0,
   };
+}
+
+type RepositoryTotals = {
+  repository: HistoryRepository;
+  count: number;
+  time: number;
+};
+
+export function summarizeWeek(selection: HistorySelection): { time: number; repositories: RepositoryTotals[] } {
+  let time = 0;
+  const totals = new Map<string, RepositoryTotals>();
+  for (const { session, repository } of selection.sessions) {
+    const duration = Math.max(0, session.stoppedAt - session.startedAt);
+    time += duration;
+    const previous = totals.get(repository.id);
+    totals.set(repository.id, {
+      repository,
+      count: (previous?.count ?? 0) + 1,
+      time: (previous?.time ?? 0) + duration,
+    });
+  }
+  const repositories = selection.repositories.flatMap(({ id }) => {
+    const entry = totals.get(id);
+    return entry ? [entry] : [];
+  });
+  return { time, repositories };
 }
