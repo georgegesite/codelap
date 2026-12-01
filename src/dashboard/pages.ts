@@ -2,8 +2,8 @@ import { formatRecordedTime } from '../activity.ts';
 import type { FileChange, SessionRecap } from '../activity.ts';
 import { CLI_COMMANDS } from '../cli-constants.ts';
 import { statsPngHeight, statsPngWidth } from './card.ts';
-import { historyQuery } from './history.ts';
-import type { HistorySelection } from './history.ts';
+import { historyQuery, localDate, summarizeWeek, weekOf } from './history.ts';
+import type { HistorySelection, HistoryView, HistoryWeek } from './history.ts';
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 const numberFormat = new Intl.NumberFormat('en-US');
@@ -52,35 +52,82 @@ function historyRow({ session, repository }: HistorySelection['sessions'][number
   </tr>`;
 }
 
-function historyFilters({ filters, repositories }: HistorySelection, query: string): string {
-  const hasSelectedRepository = repositories.some(({ id }) => id === filters.repository);
-  return `<form class="panel history-filters" method="get" action="/" aria-label="Filter activity history">
+function historyFilters({ repositories }: HistorySelection, view: HistoryView): string {
+  const { week, repository, from, to } = view;
+  const hasFilters = Boolean(repository || from || to);
+  const hasSelectedRepository = repositories.some(({ id }) => id === repository);
+  return `<form class="panel history-filters${week ? ' week-filters' : ''}" method="get" action="/" aria-label="Filter activity history">
     <label>Repository
       <select name="repository">
         <option value="">All repositories</option>
-        ${filters.repository && !hasSelectedRepository ? `<option value="${htmlText(filters.repository)}" selected>Unavailable repository</option>` : ''}
-        ${repositories.map(({ id, name, context }) => `<option value="${id}"${id === filters.repository ? ' selected' : ''}>${htmlText(context ? `${name} — ${context}` : name)}</option>`).join('')}
+        ${repository && !hasSelectedRepository ? `<option value="${htmlText(repository)}" selected>Unavailable repository</option>` : ''}
+        ${repositories.map(({ id, name, context }) => `<option value="${id}"${id === repository ? ' selected' : ''}>${htmlText(context ? `${name} — ${context}` : name)}</option>`).join('')}
       </select>
     </label>
-    <label>Start date <input type="date" name="from" value="${htmlText(filters.from ?? '')}"></label>
-    <label>End date <input type="date" name="to" value="${htmlText(filters.to ?? '')}"></label>
+    ${week ? `<input type="hidden" name="week" value="${htmlText(week)}">` : `
+    <label>Start date <input type="date" name="from" value="${htmlText(from ?? '')}"></label>
+    <label>End date <input type="date" name="to" value="${htmlText(to ?? '')}"></label>`}
     <div class="filter-actions">
       <button type="submit" class="button filter-apply">Apply filters</button>
-      ${query ? '<a class="filter-clear" href="/">Clear filters</a>' : ''}
+      ${hasFilters ? `<a class="filter-clear" href="/${htmlText(historyQuery({ week }))}">Clear filters</a>` : ''}
     </div>
   </form>`;
 }
 
-export function historyPage(selection: HistorySelection): string {
+function weeklyOverview(week: HistoryWeek, selection: HistorySelection): string {
+  const { sessions, filters } = selection;
+  const totals = summarizeWeek(selection);
+  const weekHref = (day: string) => '/' + htmlText(historyQuery({ repository: filters.repository, week: day }));
+  return `<section class="week-overview" aria-labelledby="week-heading">
+    <div class="week-header">
+      <h2 id="week-heading">${htmlText(week.from)} to ${htmlText(week.to)}</h2>
+      <nav class="history-nav" aria-label="Choose a week">
+        ${week.previous ? `<a class="button history-nav-link" href="${weekHref(week.previous)}">Previous week</a>` : ''}
+        ${week.next ? `<a class="button history-nav-link" href="${weekHref(week.next)}">Next week</a>` : ''}
+      </nav>
+    </div>
+    <p class="subheading week-note">A session’s full recorded time counts toward the week of its local start date.</p>
+    <dl class="metrics week-metrics" aria-label="Weekly totals">
+      <div class="metric primary"><dt>Recorded time</dt><dd>${formatRecordedTime(0, totals.time)}</dd></div>
+      <div class="metric"><dt>Sessions</dt><dd>${numberFormat.format(sessions.length)}</dd></div>
+    </dl>
+    ${totals.repositories.length ? `<div class="panel table-scroll week-breakdown">
+      <h2>By repository</h2>
+      <table class="week-table" aria-label="Weekly breakdown by repository">
+        <thead><tr>
+          <th scope="col">Repository</th>
+          <th scope="col" class="numeric">Recorded time</th>
+          <th scope="col" class="numeric">Sessions</th>
+        </tr></thead>
+        <tbody>${totals.repositories.map(({ repository, time, count }) => `<tr>
+          <th scope="row">${htmlText(repository.name)}
+            ${repository.context ? `<span class="repo-context">${htmlText(repository.context)}</span>` : ''}
+          </th>
+          <td class="numeric">${formatRecordedTime(0, time)}</td>
+          <td class="numeric">${numberFormat.format(count)}</td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>` : ''}
+  </section>`;
+}
+
+export function historyPage(selection: HistorySelection, view: HistoryView, week?: HistoryWeek): string {
   const { sessions } = selection;
-  const query = historyQuery(selection.filters);
+  const { repository } = view;
+  const query = historyQuery(view);
   const label = sessions.length === 1 ? '1 session' : `${numberFormat.format(sessions.length)} sessions`;
+  const weeklyReviewStart = week?.from ?? weekOf(localDate(Date.now())).from;
   return layout('Activity history', `
     <div class="page-heading">
       <h1>Activity history</h1>
-      <p class="subheading">${label}</p>
+      ${week ? '' : `<p class="subheading">${label}</p>`}
     </div>
-    ${historyFilters(selection, query)}
+    <nav class="history-nav history-views" aria-label="Activity history views">
+      <a class="button history-nav-link" href="/${htmlText(historyQuery(week ? { repository } : view))}"${week ? '' : ' aria-current="page"'}>Session history</a>
+      <a class="button history-nav-link" href="/${htmlText(historyQuery({ repository, week: weeklyReviewStart }))}"${week ? ' aria-current="page"' : ''}>Weekly review</a>
+    </nav>
+    ${historyFilters(selection, view)}
+    ${week ? weeklyOverview(week, selection) : ''}
     ${sessions.length ? `<section class="panel table-scroll" aria-label="Recorded sessions" tabindex="0">
       <table class="history-table">
         <thead><tr>
@@ -91,7 +138,9 @@ export function historyPage(selection: HistorySelection): string {
         <tbody>${sessions.map((entry) => historyRow(entry, query)).join('')}</tbody>
       </table>
     </section>` : `<section class="panel empty-state">
-      ${selection.hasSessions ? `<h2>No sessions match these filters</h2>
+      ${week && selection.hasSessions ? `<h2>${repository ? 'No sessions for this repository this week' : 'No sessions this week'}</h2>
+      <p>${repository ? 'Try another week or repository.' : 'Choose another week to review more sessions.'}</p>`
+      : selection.hasSessions ? `<h2>No sessions match these filters</h2>
       <p>Try a different repository or date range.</p>` : `<h2>No sessions yet</h2>
       <p>Run <code>codelap ${CLI_COMMANDS.start}</code> in a Git repository. When you finish, run <code>codelap ${CLI_COMMANDS.stop}</code> to save the session here.</p>`}
     </section>`}

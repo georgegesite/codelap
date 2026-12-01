@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 
 import { ActivityStore } from '../store.ts';
 import { renderStatsPng } from './card.ts';
-import { historyQuery, readHistoryFilters, selectHistory } from './history.ts';
+import { historyQuery, readHistoryView, selectHistory, weekOf } from './history.ts';
 import { historyPage, missingPage, recapPage } from './pages.ts';
 
 const host = '127.0.0.1';
@@ -46,11 +46,12 @@ export async function serveDashboard(openBrowser: boolean): Promise<void> {
 
     try {
       const { pathname, searchParams } = new URL(request.url ?? '/', `http://${authority}`);
-      const filters = readHistoryFilters(searchParams);
-      const historyHref = '/' + historyQuery(filters);
+      const view = readHistoryView(searchParams);
+      const historyHref = '/' + historyQuery(view);
       if (request.method === 'GET' && pathname === '/') {
-        const selection = selectHistory(store.listSessions(), filters);
-        send(response, 200, 'text/html; charset=utf-8', historyPage(selection));
+        const week = view.week ? weekOf(view.week) : undefined;
+        const selection = selectHistory(store.listSessions(), week ? { repository: view.repository, from: week.from, to: week.to } : view);
+        send(response, 200, 'text/html; charset=utf-8', historyPage(selection, view, week));
       } else if (request.method === 'GET' && pathname === '/dashboard.css') {
         send(response, 200, 'text/css; charset=utf-8', stylesheet);
       } else {
