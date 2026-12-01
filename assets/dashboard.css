@@ -75,6 +75,7 @@ code { color: var(--accent); font: 0.89em var(--mono); }
 .back-link { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.9rem; text-decoration: none; }
 .back-link:hover { color: var(--accent); }
 .recap-heading { margin-top: 21px; }
+.recap-times { display: flex; flex-wrap: wrap; gap: 5px 18px; }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 24px; }
 .metric { display: flex; flex-direction: column; gap: 11px; min-width: 0; padding: 16px 18px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .metric.primary { border-color: var(--accent-line); background: var(--accent-surface); }
