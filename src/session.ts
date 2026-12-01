@@ -56,7 +56,7 @@ export class CodingSessions {
         throw error;
       }
 
-      const recap: SessionRecap = {
+      const recap = {
         ...open,
         repositoryName: repository.name,
         repositoryRoot: repository.root,
@@ -65,8 +65,8 @@ export class CodingSessions {
         linesAdded: files.reduce((total, file) => total + (file.added ?? 0), 0),
         linesRemoved: files.reduce((total, file) => total + (file.removed ?? 0), 0),
         files,
-      };
-      return store.completeSession(repository.root, recap) ? { ...result, recap } : result;
+      } satisfies SessionRecap;
+      return store.completeSession(recap) ? { ...result, recap } : result;
     });
   }
 

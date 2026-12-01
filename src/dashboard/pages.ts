@@ -3,7 +3,7 @@ import type { FileChange, SessionRecap } from '../activity.ts';
 import { CLI_COMMANDS } from '../cli-constants.ts';
 import { statsPngHeight, statsPngWidth } from './card.ts';
 import { historyQuery, localDate, summarizeWeek, weekOf } from './history.ts';
-import type { HistorySelection, HistoryView, HistoryWeek } from './history.ts';
+import type { HistorySelection, HistoryView } from './history.ts';
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 const numberFormat = new Intl.NumberFormat('en-US');
@@ -53,10 +53,12 @@ function historyRow({ session, repository }: HistorySelection['sessions'][number
 }
 
 function historyFilters({ repositories }: HistorySelection, view: HistoryView): string {
-  const { week, repository, from, to } = view;
-  const hasFilters = Boolean(repository || from || to);
+  const { week, mode, repository, dates: { from, to } } = view;
+  const weekly = mode === 'weekly';
+  const hasFilters = Boolean(repository || (!weekly && (from || to)));
   const hasSelectedRepository = repositories.some(({ id }) => id === repository);
-  return `<form class="panel history-filters${week ? ' week-filters' : ''}" method="get" action="/" aria-label="Filter activity history">
+  const clearView = { ...view, repository: undefined, dates: weekly ? view.dates : {} };
+  return `<form class="panel history-filters${weekly ? ' week-filters' : ''}" method="get" action="/" aria-label="Filter activity history">
     <label>Repository
       <select name="repository">
         <option value="">All repositories</option>
@@ -64,20 +66,25 @@ function historyFilters({ repositories }: HistorySelection, view: HistoryView): 
         ${repositories.map(({ id, name, context }) => `<option value="${id}"${id === repository ? ' selected' : ''}>${htmlText(context ? `${name} — ${context}` : name)}</option>`).join('')}
       </select>
     </label>
-    ${week ? `<input type="hidden" name="week" value="${htmlText(week)}">` : `
+    ${week ? `<input type="hidden" name="week" value="${htmlText(week.from)}">` : ''}
+    ${week && !weekly ? '<input type="hidden" name="view" value="history">' : ''}
+    ${weekly ? `
+    ${from ? `<input type="hidden" name="from" value="${htmlText(from)}">` : ''}
+    ${to ? `<input type="hidden" name="to" value="${htmlText(to)}">` : ''}` : `
     <label>Start date <input type="date" name="from" value="${htmlText(from ?? '')}"></label>
     <label>End date <input type="date" name="to" value="${htmlText(to ?? '')}"></label>`}
     <div class="filter-actions">
       <button type="submit" class="button filter-apply">Apply filters</button>
-      ${hasFilters ? `<a class="filter-clear" href="/${htmlText(historyQuery({ week }))}">Clear filters</a>` : ''}
+      ${hasFilters ? `<a class="filter-clear" href="/${htmlText(historyQuery(clearView))}">Clear filters</a>` : ''}
     </div>
   </form>`;
 }
 
-function weeklyOverview(week: HistoryWeek, selection: HistorySelection): string {
-  const { sessions, filters } = selection;
+function weeklyOverview(view: Extract<HistoryView, { mode: 'weekly' }>, selection: HistorySelection): string {
+  const { week } = view;
+  const { sessions } = selection;
   const totals = summarizeWeek(selection);
-  const weekHref = (day: string) => '/' + htmlText(historyQuery({ repository: filters.repository, week: day }));
+  const weekHref = (day: string) => '/' + htmlText(historyQuery({ ...view, week: weekOf(day) }));
   return `<section class="week-overview" aria-labelledby="week-heading">
     <div class="week-header">
       <h2 id="week-heading">${htmlText(week.from)} to ${htmlText(week.to)}</h2>
@@ -111,23 +118,24 @@ function weeklyOverview(week: HistoryWeek, selection: HistorySelection): string 
   </section>`;
 }
 
-export function historyPage(selection: HistorySelection, view: HistoryView, week?: HistoryWeek): string {
+export function historyPage(selection: HistorySelection, view: HistoryView): string {
   const { sessions } = selection;
-  const { repository } = view;
+  const { repository, mode, week } = view;
+  const weekly = mode === 'weekly';
   const query = historyQuery(view);
   const label = sessions.length === 1 ? '1 session' : `${numberFormat.format(sessions.length)} sessions`;
-  const weeklyReviewStart = week?.from ?? weekOf(localDate(Date.now())).from;
+  const weeklyReview: HistoryView = { ...view, mode: 'weekly', week: week ?? weekOf(localDate(Date.now())) };
   return layout('Activity history', `
     <div class="page-heading">
       <h1>Activity history</h1>
-      ${week ? '' : `<p class="subheading">${label}</p>`}
+      ${weekly ? '' : `<p class="subheading">${label}</p>`}
     </div>
     <nav class="history-nav history-views" aria-label="Activity history views">
-      <a class="button history-nav-link" href="/${htmlText(historyQuery(week ? { repository } : view))}"${week ? '' : ' aria-current="page"'}>Session history</a>
-      <a class="button history-nav-link" href="/${htmlText(historyQuery({ repository, week: weeklyReviewStart }))}"${week ? ' aria-current="page"' : ''}>Weekly review</a>
+      <a class="button history-nav-link" href="/${htmlText(historyQuery({ ...view, mode: 'history' }))}"${weekly ? '' : ' aria-current="page"'}>Session history</a>
+      <a class="button history-nav-link" href="/${htmlText(historyQuery(weeklyReview))}"${weekly ? ' aria-current="page"' : ''}>Weekly review</a>
     </nav>
     ${historyFilters(selection, view)}
-    ${week ? weeklyOverview(week, selection) : ''}
+    ${weekly ? weeklyOverview(view, selection) : ''}
     ${sessions.length ? `<section class="panel table-scroll" aria-label="Recorded sessions" tabindex="0">
       <table class="history-table">
         <thead><tr>
@@ -138,7 +146,7 @@ export function historyPage(selection: HistorySelection, view: HistoryView, week
         <tbody>${sessions.map((entry) => historyRow(entry, query)).join('')}</tbody>
       </table>
     </section>` : `<section class="panel empty-state">
-      ${week && selection.hasSessions ? `<h2>${repository ? 'No sessions for this repository this week' : 'No sessions this week'}</h2>
+      ${weekly && selection.hasSessions ? `<h2>${repository ? 'No sessions for this repository this week' : 'No sessions this week'}</h2>
       <p>${repository ? 'Try another week or repository.' : 'Choose another week to review more sessions.'}</p>`
       : selection.hasSessions ? `<h2>No sessions match these filters</h2>
       <p>Try a different repository or date range.</p>` : `<h2>No sessions yet</h2>

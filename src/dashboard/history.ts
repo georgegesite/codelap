@@ -2,15 +2,17 @@ import { createHash } from 'node:crypto';
 
 import type { SessionSummary } from '../activity.ts';
 
-export type HistoryFilters = {
-  repository?: string;
+type HistoryDates = {
   from?: string;
   to?: string;
 };
 
-export type HistoryView = HistoryFilters & { week?: string };
+export type HistoryView = { repository?: string; dates: HistoryDates } & (
+  | { mode: 'history'; week?: HistoryWeek }
+  | { mode: 'weekly'; week: HistoryWeek }
+);
 
-export type HistoryWeek = {
+type HistoryWeek = {
   from: string;
   to: string;
   previous?: string;
@@ -29,7 +31,6 @@ type HistorySession = {
 };
 
 export type HistorySelection = {
-  filters: HistoryFilters;
   repositories: HistoryRepository[];
   sessions: HistorySession[];
   hasSessions: boolean;
@@ -45,23 +46,30 @@ function readDate(value: string | null): string | undefined {
 export function readHistoryView(params: URLSearchParams): HistoryView {
   const repository = params.get('repository');
   const weekDate = readDate(params.get('week'));
-  const week = weekDate && weekOf(weekDate);
-  const weekStart = week && readDate(week.to) ? readDate(week.from) : undefined;
-  return {
+  const requestedWeek = weekDate && weekOf(weekDate);
+  const week = requestedWeek && readDate(requestedWeek.from) && readDate(requestedWeek.to) ? requestedWeek : undefined;
+  const selection = {
     repository: repository && /^[a-f0-9]{64}$/.test(repository) ? repository : undefined,
-    ...(weekStart ? { week: weekStart } : {
+    dates: {
       from: readDate(params.get('from')),
       to: readDate(params.get('to')),
-    }),
+    },
   };
+  return week && params.get('view') !== 'history'
+    ? { ...selection, mode: 'weekly', week }
+    : { ...selection, mode: 'history', week };
 }
 
-export function historyQuery({ repository, from, to, week }: HistoryView): string {
+export function historyQuery({ repository, dates: { from, to }, mode, week }: HistoryView): string {
   const params = new URLSearchParams();
   if (repository) params.set('repository', repository);
   if (from) params.set('from', from);
   if (to) params.set('to', to);
-  if (week) params.set('week', week);
+  if (week) {
+    params.set('week', week.from);
+    // A week in the URL opens Weekly review unless Session history is selected explicitly.
+    if (mode === 'history') params.set('view', 'history');
+  }
   return params.size ? '?' + params : '';
 }
 
@@ -89,7 +97,8 @@ export function weekOf(localDay: string): HistoryWeek {
   };
 }
 
-export function selectHistory(sessions: SessionSummary[], filters: HistoryFilters): HistorySelection {
+export function selectHistory(sessions: SessionSummary[], view: HistoryView): HistorySelection {
+  const { from, to } = view.mode === 'weekly' ? view.week : view.dates;
   const repositories = new Map<string, HistoryRepository>();
   const nameCounts = new Map<string, number>();
   const entries = sessions.map((session) => {
@@ -113,13 +122,12 @@ export function selectHistory(sessions: SessionSummary[], filters: HistoryFilter
   }
 
   return {
-    filters,
     repositories: [...repositories.values()].sort((a, b) => a.name.localeCompare(b.name) || a.context.localeCompare(b.context)),
     sessions: entries.filter(({ session, repository }) => {
-      if (filters.repository && repository.id !== filters.repository) return false;
-      if (!filters.from && !filters.to) return true;
+      if (view.repository && repository.id !== view.repository) return false;
+      if (!from && !to) return true;
       const date = localDate(session.startedAt);
-      return (!filters.from || date >= filters.from) && (!filters.to || date <= filters.to);
+      return (!from || date >= from) && (!to || date <= to);
     }),
     hasSessions: sessions.length > 0,
   };
