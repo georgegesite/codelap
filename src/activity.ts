@@ -11,6 +11,7 @@ export type FileChange = {
 
 export type SessionSummary = OpenSession & {
   repositoryName: string;
+  repositoryRoot: string | null;
   stoppedAt: number;
   filesChanged: number;
   linesAdded: number;

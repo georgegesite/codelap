@@ -1,7 +1,9 @@
 import { formatRecordedTime } from '../activity.ts';
-import type { FileChange, SessionRecap, SessionSummary } from '../activity.ts';
+import type { FileChange, SessionRecap } from '../activity.ts';
 import { CLI_COMMANDS } from '../cli-constants.ts';
 import { statsPngHeight, statsPngWidth } from './card.ts';
+import { historyQuery } from './history.ts';
+import type { HistorySelection } from './history.ts';
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 const numberFormat = new Intl.NumberFormat('en-US');
@@ -37,9 +39,11 @@ function layout(title: string, body: string): string {
 </html>`;
 }
 
-function historyRow(session: SessionSummary): string {
+function historyRow({ session, repository }: HistorySelection['sessions'][number], query: string): string {
   return `<tr>
-    <th scope="row"><a class="repo-link" href="/sessions/${session.id}">${htmlText(session.repositoryName)}</a></th>
+    <th scope="row"><a class="repo-link" href="/sessions/${session.id}${htmlText(query)}">${htmlText(repository.name)}</a>
+      ${repository.context ? `<span class="repo-context">${htmlText(repository.context)}</span>` : ''}
+    </th>
     <td class="date-cell">${sessionTime(session.startedAt)}</td>
     <td class="numeric">${formatRecordedTime(session.startedAt, session.stoppedAt)}</td>
     <td class="numeric">${numberFormat.format(session.filesChanged)}</td>
@@ -48,13 +52,35 @@ function historyRow(session: SessionSummary): string {
   </tr>`;
 }
 
-export function historyPage(sessions: SessionSummary[]): string {
+function historyFilters({ filters, repositories }: HistorySelection, query: string): string {
+  const hasSelectedRepository = repositories.some(({ id }) => id === filters.repository);
+  return `<form class="panel history-filters" method="get" action="/" aria-label="Filter activity history">
+    <label>Repository
+      <select name="repository">
+        <option value="">All repositories</option>
+        ${filters.repository && !hasSelectedRepository ? `<option value="${htmlText(filters.repository)}" selected>Unavailable repository</option>` : ''}
+        ${repositories.map(({ id, name, context }) => `<option value="${id}"${id === filters.repository ? ' selected' : ''}>${htmlText(context ? `${name} — ${context}` : name)}</option>`).join('')}
+      </select>
+    </label>
+    <label>Start date <input type="date" name="from" value="${htmlText(filters.from ?? '')}"></label>
+    <label>End date <input type="date" name="to" value="${htmlText(filters.to ?? '')}"></label>
+    <div class="filter-actions">
+      <button type="submit" class="button filter-apply">Apply filters</button>
+      ${query ? '<a class="filter-clear" href="/">Clear filters</a>' : ''}
+    </div>
+  </form>`;
+}
+
+export function historyPage(selection: HistorySelection): string {
+  const { sessions } = selection;
+  const query = historyQuery(selection.filters);
   const label = sessions.length === 1 ? '1 session' : `${numberFormat.format(sessions.length)} sessions`;
   return layout('Activity history', `
     <div class="page-heading">
       <h1>Activity history</h1>
       <p class="subheading">${label}</p>
     </div>
+    ${historyFilters(selection, query)}
     ${sessions.length ? `<section class="panel table-scroll" aria-label="Recorded sessions" tabindex="0">
       <table class="history-table">
         <thead><tr>
@@ -62,11 +88,12 @@ export function historyPage(sessions: SessionSummary[]): string {
           <th scope="col" class="numeric">Files changed</th><th scope="col" class="numeric">Lines added</th>
           <th scope="col" class="numeric">Lines removed</th>
         </tr></thead>
-        <tbody>${sessions.map(historyRow).join('')}</tbody>
+        <tbody>${sessions.map((entry) => historyRow(entry, query)).join('')}</tbody>
       </table>
     </section>` : `<section class="panel empty-state">
-      <h2>No sessions yet</h2>
-      <p>Run <code>codelap ${CLI_COMMANDS.start}</code> in a Git repository. When you finish, run <code>codelap ${CLI_COMMANDS.stop}</code> to save the session here.</p>
+      ${selection.hasSessions ? `<h2>No sessions match these filters</h2>
+      <p>Try a different repository or date range.</p>` : `<h2>No sessions yet</h2>
+      <p>Run <code>codelap ${CLI_COMMANDS.start}</code> in a Git repository. When you finish, run <code>codelap ${CLI_COMMANDS.stop}</code> to save the session here.</p>`}
     </section>`}
   `);
 }
@@ -83,10 +110,10 @@ function fileRow(file: FileChange): string {
   </tr>`;
 }
 
-export function recapPage(session: SessionRecap, deleteToken: string): string {
+export function recapPage(session: SessionRecap, deleteToken: string, historyHref: string): string {
   const card = `/sessions/${session.id}/card.png`;
   return layout(session.repositoryName, `
-    <a class="back-link" href="/"><span aria-hidden="true">←</span> Activity history</a>
+    <a class="back-link" href="${htmlText(historyHref)}"><span aria-hidden="true">←</span> Activity history</a>
     <div class="page-heading recap-heading">
       <h1>${htmlText(session.repositoryName)}</h1>
       <p class="subheading recap-times">
@@ -117,7 +144,7 @@ export function recapPage(session: SessionRecap, deleteToken: string): string {
     </div>
     <details class="delete-session">
       <summary>Delete session</summary>
-      <form method="post" action="/sessions/${session.id}/delete">
+      <form method="post" action="/sessions/${session.id}/delete${htmlText(historyHref.slice(1))}">
         <input type="hidden" name="token" value="${deleteToken}">
         <p>Remove this session from your activity history?</p>
         <button type="submit" class="button destructive">Delete session</button>
@@ -126,9 +153,9 @@ export function recapPage(session: SessionRecap, deleteToken: string): string {
   `);
 }
 
-export function missingPage(): string {
+export function missingPage(historyHref: string): string {
   return layout('Session unavailable', `
-    <a class="back-link" href="/">← Activity history</a>
+    <a class="back-link" href="${htmlText(historyHref)}">← Activity history</a>
     <div class="page-heading"><h1>Session unavailable</h1></div>
     <p class="subheading">This activity is no longer in your history.</p>
   `);

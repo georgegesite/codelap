@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdirSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 
 import { createCanvas, loadImage } from '@napi-rs/canvas';
@@ -168,7 +169,10 @@ test('a developer can delete a mistaken recording from its recap', async (t) => 
     assert.equal((await fetch(recap)).status, 200);
 
     const response = await fetch(deletion, { method: 'POST', body: new URLSearchParams({ token }) });
-    assert.match(await response.text(), /No sessions yet/);
+    const empty = await response.text();
+    assert.match(empty, /No sessions yet/);
+    assert.match(empty, /codelap start/);
+    assert.match(empty, /codelap stop/);
     assert.equal((await fetch(recap)).status, 404);
   });
 });
@@ -226,5 +230,132 @@ test('a saved recap previews and downloads the same transparent portrait PNG', a
     assert.match(attachment.headers.get('content-disposition') ?? '',
       /^attachment; filename="activity-payments-api-with-a-long-repository-name-for-a-shared-sessio-[a-f0-9]{8}\.png"$/);
     assert.deepEqual(Buffer.from(await attachment.arrayBuffer()), png);
+  });
+});
+
+test('Activity History applies repository and inclusive local start date filters and restores them after a recap', async (t) => {
+  const workspace = fixture(t, 'checkout-api');
+  const second = fixture(t, 'docs');
+  second.env.CODELAP_DATA_DIR = workspace.data;
+  workspace.env.TZ = 'America/New_York';
+  second.env.TZ = workspace.env.TZ;
+  const record = (checkout: typeof workspace, started: string, ended: string) => {
+    const start = runAt(checkout, 'start', started);
+    assert.match(start, /Started/);
+    const stop = runAt(checkout, 'stop', ended);
+    assert.match(stop, /Stopped/);
+  };
+
+  record(workspace, '2026-03-08T04:59:00Z', '2026-03-08T05:01:00Z');
+  record(workspace, '2026-03-08T05:00:00Z', '2026-03-08T05:25:00Z');
+  record(second, '2026-03-08T16:00:00Z', '2026-03-08T16:17:00Z');
+  record(workspace, '2026-03-09T03:59:00Z', '2026-03-09T04:23:00Z');
+  record(workspace, '2026-03-09T04:00:00Z', '2026-03-09T04:30:00Z');
+
+  await withDashboard(workspace, async (address) => {
+    const history = await (await fetch(address)).text();
+    assert.deepEqual(historyStartTimes(history), [
+      '2026-03-09T04:00:00.000Z', '2026-03-09T03:59:00.000Z', '2026-03-08T16:00:00.000Z',
+      '2026-03-08T05:00:00.000Z', '2026-03-08T04:59:00.000Z',
+    ]);
+    const repository = history.match(/<option value="([^"]+)">checkout-api<\/option>/)?.[1];
+    assert.ok(repository, 'Expected a Session Repository option');
+    assert.match(history, /<form[^>]*method="get"[^>]*action="\/"/);
+    assert.match(history, /type="date" name="from"/);
+    assert.match(history, /type="date" name="to"/);
+
+    const selection = new URLSearchParams({ repository, from: '2026-03-08', to: '2026-03-08' });
+    const url = new URL('?' + selection, address);
+    const filtered = await (await fetch(url)).text();
+    assert.deepEqual(historyStartTimes(filtered), ['2026-03-09T03:59:00.000Z', '2026-03-08T05:00:00.000Z']);
+    assert.ok(filtered.includes('value="' + repository + '" selected'));
+    assert.match(filtered, /name="from" value="2026-03-08"/);
+    assert.match(filtered, /name="to" value="2026-03-08"/);
+
+    const recapHref = filtered.match(/href="(\/sessions\/[^"]+)"/)?.[1]?.replaceAll('&amp;', '&');
+    assert.ok(recapHref);
+    const recap = await (await fetch(new URL(recapHref, address))).text();
+    const backHref = recap.match(/class="back-link" href="([^"]+)"/)?.[1]?.replaceAll('&amp;', '&');
+    assert.ok(backHref);
+    const returned = await (await fetch(new URL(backHref, address))).text();
+    assert.deepEqual(historyStartTimes(returned), historyStartTimes(filtered));
+
+    const clearHref = filtered.match(/href="([^"]+)">Clear filters<\/a>/)?.[1];
+    assert.ok(clearHref);
+    const cleared = await (await fetch(new URL(clearHref, address))).text();
+    assert.deepEqual(historyStartTimes(cleared), historyStartTimes(history));
+
+    url.searchParams.set('to', '2026-03-07');
+    const noMatches = await (await fetch(url)).text();
+    assert.match(noMatches, /No sessions match these filters/);
+    assert.doesNotMatch(noMatches, /No sessions yet/);
+  });
+});
+
+function runAt(workspace: ReturnType<typeof fixture>, command: 'start' | 'stop', timestamp: string): string {
+  const clock = 'data:text/javascript,' + encodeURIComponent('Date.now = () => Date.parse(' + JSON.stringify(timestamp) + ');');
+  return execFileSync(process.execPath, ['--import', clock, cli, command], {
+    cwd: workspace.repo, env: workspace.env, encoding: 'utf8',
+  }).trim();
+}
+
+function historyStartTimes(html: string): string[] {
+  return [...html.matchAll(/<time datetime="([^"]+)"/g)].map((match) => match[1]);
+}
+
+test('legacy recaps stay browsable and distinct from same-named checkouts after an upgrade', async (t) => {
+  const workspace = fixture(t, 'checkout');
+  const second = fixture(t, 'checkout');
+  second.env.CODELAP_DATA_DIR = workspace.data;
+  const legacyId = 'a1234567-abcd-1234-dead-123456789abc';
+  mkdirSync(workspace.data);
+  {
+    using legacyData = new DatabaseSync(join(workspace.data, 'activity.sqlite'));
+    legacyData.exec(`
+      CREATE TABLE session_recaps (
+        id TEXT PRIMARY KEY,
+        repository_name TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        stopped_at INTEGER NOT NULL,
+        files_changed INTEGER NOT NULL,
+        lines_added INTEGER NOT NULL,
+        lines_removed INTEGER NOT NULL,
+        files TEXT NOT NULL
+      ) STRICT;
+      INSERT INTO session_recaps VALUES ('${legacyId}', 'checkout', 1772827200000, 1772827260000, 0, 0, 0, '[]');
+    `);
+  }
+
+  await withDashboard(workspace, async (address) => {
+    const legacyUrl = new URL('sessions/' + legacyId, address);
+    const legacyBefore = await fetch(legacyUrl);
+    assert.equal(legacyBefore.status, 200);
+    assert.match(await legacyBefore.text(), /<h1>checkout<\/h1>/);
+
+    runAt(workspace, 'start', '2026-03-07T16:00:00Z');
+    runAt(workspace, 'stop', '2026-03-07T16:01:00Z');
+    runAt(second, 'start', '2026-03-08T16:00:00Z');
+    runAt(second, 'stop', '2026-03-08T16:01:00Z');
+
+    const history = await (await fetch(address)).text();
+    assert.deepEqual(historyStartTimes(history), [
+      '2026-03-08T16:00:00.000Z', '2026-03-07T16:00:00.000Z', '2026-03-06T20:00:00.000Z',
+    ]);
+    const options = [...history.matchAll(/<option value="([^"]+)">checkout — ([^<]+)<\/option>/g)];
+    const checkouts = [
+      [realpathSync.native(workspace.repo), '2026-03-07T16:00:00.000Z'],
+      [realpathSync.native(second.repo), '2026-03-08T16:00:00.000Z'],
+      ['Checkout unknown', '2026-03-06T20:00:00.000Z'],
+    ];
+    assert.equal(options.length, checkouts.length);
+    for (const [context, startTime] of checkouts) {
+      const id = options.find(([, , label]) => label === context)?.[1];
+      assert.ok(id, `Expected a repository option labeled checkout — ${context}`);
+      const query = new URLSearchParams({ repository: id });
+      assert.ok(!decodeURIComponent(query.toString()).includes(context));
+      const filtered = await (await fetch(new URL('?' + query, address))).text();
+      assert.deepEqual(historyStartTimes(filtered), [startTime]);
+    }
+    assert.equal((await fetch(legacyUrl)).status, 200);
   });
 });

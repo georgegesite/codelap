@@ -59,6 +59,7 @@ export class CodingSessions {
       const recap: SessionRecap = {
         ...open,
         repositoryName: repository.name,
+        repositoryRoot: repository.root,
         stoppedAt: Math.max(open.startedAt, stoppedAt),
         filesChanged: files.length,
         linesAdded: files.reduce((total, file) => total + (file.added ?? 0), 0),
