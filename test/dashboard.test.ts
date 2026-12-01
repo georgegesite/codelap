@@ -38,10 +38,18 @@ async function withDashboard(
   }
 }
 
+function dashboardLinkAddress(html: string, pattern: RegExp, address: string): URL {
+  const href = html.match(pattern)?.[1];
+  assert.ok(href, 'Expected a dashboard link matching ' + pattern);
+  return new URL(href.replaceAll('&amp;', '&'), address);
+}
+
 function recapAddress(history: string, dashboard: string): URL {
-  const path = history.match(/href="(\/sessions\/[a-f0-9-]+)"/)?.[1];
-  assert.ok(path);
-  return new URL(path, dashboard);
+  return dashboardLinkAddress(history, /href="(\/sessions\/[a-f0-9-]+(?:\?[^"]+)?)"/, dashboard);
+}
+
+function recapBackAddress(recap: string, dashboard: string): URL {
+  return dashboardLinkAddress(recap, /class="back-link" href="([^"]+)"/, dashboard);
 }
 
 const lineTotalBands = [[263, 371, 'green'], [437, 538, 'red']] as const;
@@ -271,12 +279,8 @@ test('Activity History applies repository and inclusive local start date filters
     assert.match(filtered, /name="from" value="2026-03-08"/);
     assert.match(filtered, /name="to" value="2026-03-08"/);
 
-    const recapHref = filtered.match(/href="(\/sessions\/[^"]+)"/)?.[1]?.replaceAll('&amp;', '&');
-    assert.ok(recapHref);
-    const recap = await (await fetch(new URL(recapHref, address))).text();
-    const backHref = recap.match(/class="back-link" href="([^"]+)"/)?.[1]?.replaceAll('&amp;', '&');
-    assert.ok(backHref);
-    const returned = await (await fetch(new URL(backHref, address))).text();
+    const recap = await (await fetch(recapAddress(filtered, address))).text();
+    const returned = await (await fetch(recapBackAddress(recap, address))).text();
     assert.deepEqual(historyStartTimes(returned), historyStartTimes(filtered));
 
     const clearHref = filtered.match(/href="([^"]+)">Clear filters<\/a>/)?.[1];
@@ -378,11 +382,7 @@ test('legacy recaps stay browsable and distinct from same-named checkouts after 
 
     const checkout = options.find(([, , context]) => context === realpathSync.native(second.repo))?.[1];
     assert.ok(checkout);
-    const filterAction = week.match(/<form[^>]+method="get" action="([^"]+)"/)?.[1];
-    const weekValue = week.match(/name="week" value="([^"]+)"/)?.[1];
-    assert.ok(filterAction && weekValue);
-    const filteredUrl = new URL(filterAction, address);
-    filteredUrl.search = new URLSearchParams({ repository: checkout, week: weekValue }).toString();
+    const filteredUrl = historyFormAddress(week, { repository: checkout }, address);
     const filtered = await (await fetch(filteredUrl)).text();
     assert.deepEqual(historyStartTimes(filtered), ['2026-03-08T16:00:00.000Z']);
     assert.match(filtered, /<dt>Recorded time<\/dt><dd>9m 0s<\/dd>/);
@@ -390,13 +390,10 @@ test('legacy recaps stay browsable and distinct from same-named checkouts after 
     assert.deepEqual(weeklyBreakdown(filtered), [['checkout', realpathSync.native(second.repo), '9m 0s', '1']]);
     assert.ok(filtered.includes('value="' + checkout + '" selected'));
 
-    const recapHref = filtered.match(/href="(\/sessions\/[^"]+)"/)?.[1]?.replaceAll('&amp;', '&');
-    assert.ok(recapHref);
-    const recap = await (await fetch(new URL(recapHref, address))).text();
-    const backHref = recap.match(/class="back-link" href="([^"]+)"/)?.[1]?.replaceAll('&amp;', '&');
-    assert.ok(backHref);
-    assert.equal(new URL(backHref, address).href, filteredUrl.href);
-    assert.equal(await (await fetch(new URL(backHref, address))).text(), filtered);
+    const recap = await (await fetch(recapAddress(filtered, address))).text();
+    const backAddress = recapBackAddress(recap, address);
+    assert.equal(backAddress.href, filteredUrl.href);
+    assert.equal(await (await fetch(backAddress)).text(), filtered);
 
     const earlier = await (await fetch(historyLink(filtered, 'Previous week', address))).text();
     assert.ok(earlier.includes('value="' + checkout + '" selected'));
@@ -414,9 +411,19 @@ function weeklyBreakdown(html: string): string[][] {
 }
 
 function historyLink(html: string, label: string, address: string): URL {
-  const href = html.match(new RegExp('<a[^>]+href="([^"]+)"[^>]*>' + label + '</a>'))?.[1];
-  assert.ok(href, 'Expected a link labeled ' + label);
-  return new URL(href.replaceAll('&amp;', '&'), address);
+  return dashboardLinkAddress(html, new RegExp('<a[^>]+href="([^"]+)"[^>]*>' + label + '</a>'), address);
+}
+
+function historyFormAddress(html: string, values: Record<string, string>, address: string): URL {
+  const form = html.match(/<form[^>]+method="get" action="([^"]+)"[^>]*>([\s\S]*?)<\/form>/);
+  assert.ok(form, 'Expected an Activity History filter form');
+  const url = new URL(form[1], address);
+  const fields = new URLSearchParams(values);
+  for (const [, name, value] of form[2].matchAll(/<input type="hidden" name="([^"]+)" value="([^"]+)">/g)) {
+    fields.set(name, value);
+  }
+  url.search = fields.toString();
+  return url;
 }
 
 test('weekly Activity History totals the listed sessions by their local start week and keeps empty weeks browsable', async (t) => {
@@ -459,5 +466,50 @@ test('weekly Activity History totals the listed sessions by their local start we
     assert.match(next, /<dt>Recorded time<\/dt><dd>10m 0s<\/dd>/);
     assert.match(next, /<dt>Sessions<\/dt><dd>1<\/dd>/);
     assert.deepEqual(historyStartTimes(next), ['2026-03-09T04:00:00.000Z']);
+  });
+});
+
+test('Activity History remembers the selected dates and week when switching views and opening recaps', async (t) => {
+  const workspace = fixture(t);
+  workspace.env.TZ = 'UTC';
+  workspace.env.NODE_OPTIONS = '--import=' + clockImport('2026-03-11T12:00:00Z');
+  runAt(workspace, 'start', '2026-03-04T16:00:00Z');
+  runAt(workspace, 'stop', '2026-03-04T16:30:00Z');
+  runAt(workspace, 'start', '2026-03-10T16:00:00Z');
+  runAt(workspace, 'stop', '2026-03-10T16:15:00Z');
+
+  await withDashboard(workspace, async (address) => {
+    const filtered = await (await fetch(new URL('?from=2026-03-10&to=2026-03-10', address))).text();
+    assert.deepEqual(historyStartTimes(filtered), ['2026-03-10T16:00:00.000Z']);
+    const week = await (await fetch(historyLink(filtered, 'Weekly review', address))).text();
+    const previousUrl = historyLink(week, 'Previous week', address);
+    const previous = await (await fetch(previousUrl)).text();
+    assert.deepEqual(historyStartTimes(previous), ['2026-03-04T16:00:00.000Z']);
+    assert.match(previous, /<dt>Recorded time<\/dt><dd>30m 0s<\/dd>/);
+    assert.doesNotMatch(previous, /Clear filters/);
+    const weeklyRecap = await (await fetch(recapAddress(previous, address))).text();
+    assert.equal(recapBackAddress(weeklyRecap, address).href, previousUrl.href);
+
+    const restoredUrl = historyLink(previous, 'Session history', address);
+    const restored = await (await fetch(restoredUrl)).text();
+    assert.deepEqual(historyStartTimes(restored), ['2026-03-10T16:00:00.000Z']);
+    assert.match(restored, /type="date" name="from" value="2026-03-10"/);
+    assert.match(restored, /type="date" name="to" value="2026-03-10"/);
+    assert.equal(historyLink(restored, 'Weekly review', address).href, previousUrl.href);
+    const historyRecap = await (await fetch(recapAddress(restored, address))).text();
+    assert.equal(recapBackAddress(historyRecap, address).href, restoredUrl.href);
+
+    const repository = previous.match(/<option value="([a-f0-9]{64})">/)?.[1];
+    assert.ok(repository, 'Expected a Session Repository option');
+    const narrowedWeek = await (await fetch(historyFormAddress(previous, { repository }, address))).text();
+    assert.ok(narrowedWeek.includes('value="' + repository + '" selected'));
+    assert.equal(historyLink(narrowedWeek, 'Clear filters', address).href, previousUrl.href);
+
+    const editedDates = historyFormAddress(restored, { repository: '', from: '2026-03-04', to: '2026-03-04' }, address);
+    const edited = await (await fetch(editedDates)).text();
+    assert.deepEqual(historyStartTimes(edited), ['2026-03-04T16:00:00.000Z']);
+    const cleared = await (await fetch(historyLink(edited, 'Clear filters', address))).text();
+    assert.deepEqual(historyStartTimes(cleared), ['2026-03-10T16:00:00.000Z', '2026-03-04T16:00:00.000Z']);
+    assert.match(await (await fetch(historyLink(cleared, 'Weekly review', address))).text(), /2026-03-02 to 2026-03-08/);
   });
 });

@@ -122,7 +122,8 @@ export class ActivityStore {
     };
   }
 
-  completeSession(repositoryRoot: string, recap: SessionRecap): boolean {
+  completeSession(recap: SessionRecap & { repositoryRoot: string }): boolean {
+    const { repositoryRoot } = recap;
     return this.transaction(() => {
       if (this.getOpenSession(repositoryRoot)?.id !== recap.id) return false;
 
