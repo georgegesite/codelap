@@ -81,6 +81,31 @@ test('the dashboard lists saved sessions and shows each changed file in its reca
   });
 });
 
+test('a session recap shows when recording started and ended and what the changes measure', async (t) => {
+  const workspace = fixture(t);
+  const startedAt = '2026-06-15T08:15:00.000Z';
+  const endedAt = '2026-06-15T08:45:00.000Z';
+  const setClock = (timestamp: string) => {
+    const script = encodeURIComponent(`Date.now = () => Date.parse('${timestamp}');`);
+    Object.assign(workspace.env, { NODE_OPTIONS: `--import=data:text/javascript,${script}` });
+  };
+
+  setClock(startedAt);
+  workspace.run('start');
+  writeFileSync(join(workspace.repo, 'saved.txt'), 'new content\n');
+  setClock(endedAt);
+  workspace.run('stop');
+
+  await withDashboard(workspace, async (address) => {
+    const history = await (await fetch(address)).text();
+    const html = await (await fetch(recapAddress(history, address))).text();
+    const timestamps = [...html.matchAll(/(Started|Ended) <time datetime="([^"]+)">[^<]+<\/time>/g)]
+      .map(([, label, datetime]) => [label, datetime]);
+    assert.deepEqual(timestamps, [['Started', startedAt], ['Ended', endedAt]]);
+    assert.match(html, /Session Changes show the differences in saved file contents between the start and end of the session\./);
+  });
+});
+
 test('a pure rename and a binary addition appear in the recap without changing the line totals', async (t) => {
   const workspace = fixture(t);
   writeFileSync(join(workspace.repo, 'original.txt'), 'original content\n');

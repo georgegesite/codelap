@@ -13,8 +13,8 @@ function htmlText(value: string): string {
     .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
-function sessionTime(startedAt: number): string {
-  const date = new Date(startedAt);
+function sessionTime(timestamp: number): string {
+  const date = new Date(timestamp);
   return `<time datetime="${date.toISOString()}">${htmlText(dateFormat.format(date))}</time>`;
 }
 
@@ -116,7 +116,10 @@ export function recapPage(session: SessionRecap, deleteToken: string, historyHre
     <a class="back-link" href="${htmlText(historyHref)}"><span aria-hidden="true">←</span> Activity history</a>
     <div class="page-heading recap-heading">
       <h1>${htmlText(session.repositoryName)}</h1>
-      <p class="subheading">Started ${sessionTime(session.startedAt)}</p>
+      <p class="subheading recap-times">
+        <span>Started ${sessionTime(session.startedAt)}</span>
+        <span>Ended ${sessionTime(session.stoppedAt)}</span>
+      </p>
     </div>
     <dl class="metrics" aria-label="Session totals">
       <div class="metric primary"><dt>Total time</dt><dd>${formatRecordedTime(session.startedAt, session.stoppedAt)}</dd></div>
@@ -127,6 +130,7 @@ export function recapPage(session: SessionRecap, deleteToken: string, historyHre
     <div class="recap-content">
       <section class="panel files-panel" aria-labelledby="files-heading">
         <h2 id="files-heading">Files changed</h2>
+        <p class="panel-message">Session Changes show the differences in saved file contents between the start and end of the session.</p>
         ${session.files.length ? `<table class="file-table">
           <thead><tr><th scope="col">Path</th><th scope="col" class="numeric">Added</th><th scope="col" class="numeric">Removed</th></tr></thead>
           <tbody>${session.files.map(fileRow).join('')}</tbody>
